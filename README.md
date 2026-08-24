@@ -4,7 +4,7 @@ Live at [bennettwells.net/drive-or-rent](https://bennettwells.net/drive-or-rent/
 
 A cost-per-mile calculator for a long trip: **your car** vs **a rental**.
 
-The decision that matters is not “gas vs the rental quote.” It is what extra miles on your own car actually cost — fuel, maintenance, and the resale you give up — versus the rental bill plus the rental’s fuel, spread over the same miles.
+Two verdicts sit side by side: **cash this trip** (fuel vs the rental counter) and **all-in ¢/mi** (fuel, wear, and resale). Mileage depreciation is value now ÷ miles left. A toggle fills typical airport CDW and fees when those quote fields are empty.
 
 ## How the math works
 

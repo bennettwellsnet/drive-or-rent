@@ -5,6 +5,12 @@ export const IRS_FULL_H1_2026 = 0.725
 
 export type Powertrain = 'gas' | 'hybrid' | 'ev'
 export type OwnMethod = 'itemized' | 'irs-full' | 'irs-variable'
+export type Winner = 'own' | 'rental' | 'tie'
+
+/** Airport-counter extras used by the “typical add-ons” toggle. */
+export const TYPICAL_CDW_PER_DAY = 25
+export const TYPICAL_AIRPORT_FEE = 35
+export const TYPICAL_AIRPORT_TAX_PCT = 22
 
 export interface Inputs {
   miles: number
@@ -18,6 +24,9 @@ export interface Inputs {
   electricityPrice: number
   maintenanceCents: number
   depreciationCents: number
+  vehicleValue: number
+  remainingMiles: number
+  depreciationOverride: boolean
   otherCents: number
   countDepreciation: boolean
 
@@ -28,6 +37,7 @@ export interface Inputs {
   rentalAirportFee: number
   rentalOneWayFee: number
   rentalOtherFees: number
+  typicalAddons: boolean
   rentalUnlimited: boolean
   rentalIncludedMiles: number
   rentalOveragePerMile: number
@@ -50,11 +60,21 @@ export interface SideResult {
   operatingCentsPerMile: number
 }
 
+export interface VerdictSlice {
+  own: number
+  rental: number
+  winner: Winner
+  savings: number
+}
+
 export interface Result {
   own: SideResult
   rental: SideResult
-  winner: 'own' | 'rental' | 'tie'
+  winner: Winner
   savings: number
+  cash: VerdictSlice
+  allIn: VerdictSlice
+  disagree: boolean
   breakEvenMiles: number | null
   breakEvenNote: string
 }
@@ -71,6 +91,9 @@ export const DEFAULT_INPUTS: Inputs = {
   electricityPrice: 0.17,
   maintenanceCents: 11,
   depreciationCents: 15,
+  vehicleValue: 21000,
+  remainingMiles: 140000,
+  depreciationOverride: false,
   otherCents: 0,
   countDepreciation: true,
 
@@ -81,6 +104,7 @@ export const DEFAULT_INPUTS: Inputs = {
   rentalAirportFee: 0,
   rentalOneWayFee: 0,
   rentalOtherFees: 0,
+  typicalAddons: false,
   rentalUnlimited: true,
   rentalIncludedMiles: 800,
   rentalOveragePerMile: 0.30,
@@ -89,7 +113,7 @@ export const DEFAULT_INPUTS: Inputs = {
   rentalKwhPer100: 30,
 }
 
-export const STORAGE_KEY = 'drive-or-rent-v1'
+export const STORAGE_KEY = 'drive-or-rent-v2'
 
 export function clampNonNeg(n: number): number {
   if (!Number.isFinite(n) || n < 0) return 0
@@ -141,6 +165,64 @@ export function fuelDollarsPerMile(
   const m = clampNonNeg(mpg)
   if (m <= 0) return 0
   return clampNonNeg(gasPrice) / m
+}
+
+export function depreciationCentsFromValue(
+  value: number,
+  remainingMiles: number,
+): number {
+  const miles = clampNonNeg(remainingMiles)
+  if (miles <= 0) return 0
+  return (clampNonNeg(value) / miles) * 100
+}
+
+export function effectiveDepreciationCents(input: Inputs): number {
+  if (!input.countDepreciation) return 0
+  if (input.depreciationOverride) return clampNonNeg(input.depreciationCents)
+  return depreciationCentsFromValue(input.vehicleValue, input.remainingMiles)
+}
+
+export interface ResolvedRental {
+  taxPct: number
+  insurancePerDay: number
+  airportFee: number
+  taxFromTypical: boolean
+  cdwFromTypical: boolean
+  airportFromTypical: boolean
+}
+
+export function resolveRentalCharges(input: Inputs): ResolvedRental {
+  const quotedTax = clampNonNeg(input.rentalTaxPct)
+  const quotedCdw = clampNonNeg(input.rentalInsurancePerDay)
+  const quotedAirport = clampNonNeg(input.rentalAirportFee)
+  if (!input.typicalAddons) {
+    return {
+      taxPct: quotedTax,
+      insurancePerDay: quotedCdw,
+      airportFee: quotedAirport,
+      taxFromTypical: false,
+      cdwFromTypical: false,
+      airportFromTypical: false,
+    }
+  }
+  const cdwFromTypical = quotedCdw <= 0
+  const airportFromTypical = quotedAirport <= 0
+  const taxFromTypical = quotedTax + 1e-9 < TYPICAL_AIRPORT_TAX_PCT
+  return {
+    taxPct: taxFromTypical ? TYPICAL_AIRPORT_TAX_PCT : quotedTax,
+    insurancePerDay: cdwFromTypical ? TYPICAL_CDW_PER_DAY : quotedCdw,
+    airportFee: airportFromTypical ? TYPICAL_AIRPORT_FEE : quotedAirport,
+    taxFromTypical,
+    cdwFromTypical,
+    airportFromTypical,
+  }
+}
+
+function pickWinner(own: number, rental: number): { winner: Winner; savings: number } {
+  const delta = roundCents(own - rental)
+  if (delta > 0.5) return { winner: 'rental', savings: Math.abs(delta) }
+  if (delta < -0.5) return { winner: 'own', savings: Math.abs(delta) }
+  return { winner: 'tie', savings: Math.abs(delta) }
 }
 
 export function rentalTimeCharge(
@@ -200,8 +282,7 @@ function ownVariablePerMile(input: Inputs): {
   )
   const maint = clampNonNeg(input.maintenanceCents) / 100
   const other = clampNonNeg(input.otherCents) / 100
-  const dep =
-    input.countDepreciation ? clampNonNeg(input.depreciationCents) / 100 : 0
+  const dep = effectiveDepreciationCents(input) / 100
   const operating = fuel + maint
   return { dollars: fuel + maint + other + dep, fuel, operating }
 }
@@ -217,8 +298,7 @@ export function ownCostAtMiles(input: Inputs, miles: number): SideResult {
   )
   const maint = clampNonNeg(input.maintenanceCents) / 100
   const other = clampNonNeg(input.otherCents) / 100
-  const dep =
-    input.countDepreciation ? clampNonNeg(input.depreciationCents) / 100 : 0
+  const dep = effectiveDepreciationCents(input) / 100
 
   if (input.ownMethod === 'irs-full') {
     const total = roundCents(m * IRS_FULL_H2_2026)
@@ -270,9 +350,13 @@ export function ownCostAtMiles(input: Inputs, miles: number): SideResult {
     { id: 'maint', label: 'Maintenance, repairs & tires', amount: maintAmt },
   ]
   if (input.countDepreciation) {
+    const cents = effectiveDepreciationCents(input)
+    const depLabel = input.depreciationOverride
+      ? `Mileage depreciation (${centsLabel(cents)} / mi)`
+      : `Mileage depreciation (${money(input.vehicleValue)} ÷ ${clampNonNeg(input.remainingMiles).toLocaleString()} mi)`
     lines.push({
       id: 'dep',
-      label: 'Mileage depreciation (resale lost)',
+      label: depLabel,
       amount: depAmt,
     })
   }
@@ -293,10 +377,11 @@ export function ownCostAtMiles(input: Inputs, miles: number): SideResult {
 export function rentalCostAtMiles(input: Inputs, miles: number): SideResult {
   const m = clampNonNeg(miles)
   const days = Math.max(0, Math.round(clampNonNeg(input.days)))
+  const charges = resolveRentalCharges(input)
   const time = rentalTimeCharge(input.rentalDaily, input.rentalWeekly, days)
-  const tax = roundCents(time.amount * (clampNonNeg(input.rentalTaxPct) / 100))
-  const insurance = roundCents(clampNonNeg(input.rentalInsurancePerDay) * days)
-  const airport = roundCents(clampNonNeg(input.rentalAirportFee))
+  const tax = roundCents(time.amount * (charges.taxPct / 100))
+  const insurance = roundCents(charges.insurancePerDay * days)
+  const airport = roundCents(charges.airportFee)
   const oneWay = roundCents(clampNonNeg(input.rentalOneWayFee))
   const other = roundCents(clampNonNeg(input.rentalOtherFees))
 
@@ -323,18 +408,30 @@ export function rentalCostAtMiles(input: Inputs, miles: number): SideResult {
   if (tax > 0) {
     lines.push({
       id: 'tax',
-      label: `Taxes & fees (${input.rentalTaxPct}%)`,
+      label: charges.taxFromTypical
+        ? `Taxes & fees (${charges.taxPct}% · typical airport)`
+        : `Taxes & fees (${charges.taxPct}%)`,
       amount: tax,
     })
   }
   if (insurance > 0) {
     lines.push({
       id: 'cdw',
-      label: `Rental insurance / CDW (${days} days)`,
+      label: charges.cdwFromTypical
+        ? `Typical CDW ($${TYPICAL_CDW_PER_DAY}/day × ${days})`
+        : `Rental insurance / CDW (${days} days)`,
       amount: insurance,
     })
   }
-  if (airport > 0) lines.push({ id: 'airport', label: 'Airport / location fee', amount: airport })
+  if (airport > 0) {
+    lines.push({
+      id: 'airport',
+      label: charges.airportFromTypical
+        ? 'Typical airport / location fee'
+        : 'Airport / location fee',
+      amount: airport,
+    })
+  }
   if (oneWay > 0) lines.push({ id: 'oneway', label: 'One-way drop fee', amount: oneWay })
   if (other > 0) lines.push({ id: 'other', label: 'Other rental fees', amount: other })
   if (overage > 0) {
@@ -369,14 +466,15 @@ export function rentalCostAtMiles(input: Inputs, miles: number): SideResult {
 
 function rentalFixedDollars(input: Inputs): number {
   const days = Math.max(0, Math.round(clampNonNeg(input.days)))
+  const charges = resolveRentalCharges(input)
   const time = rentalTimeCharge(input.rentalDaily, input.rentalWeekly, days)
-  const tax = time.amount * (clampNonNeg(input.rentalTaxPct) / 100)
-  const insurance = clampNonNeg(input.rentalInsurancePerDay) * days
+  const tax = time.amount * (charges.taxPct / 100)
+  const insurance = charges.insurancePerDay * days
   return (
     time.amount +
     tax +
     insurance +
-    clampNonNeg(input.rentalAirportFee) +
+    charges.airportFee +
     clampNonNeg(input.rentalOneWayFee) +
     clampNonNeg(input.rentalOtherFees)
   )
@@ -464,22 +562,44 @@ export function breakEvenMiles(input: Inputs): {
   }
 }
 
+export function ownCashAtMiles(input: Inputs, miles: number): number {
+  const fuelCpm = fuelDollarsPerMile(
+    input.ownPowertrain,
+    input.ownMpg,
+    input.ownKwhPer100,
+    input.gasPrice,
+    input.electricityPrice,
+  )
+  return roundCents(clampNonNeg(miles) * fuelCpm)
+}
+
 export function compare(input: Inputs): Result {
   const miles = clampNonNeg(input.miles)
   const own = ownCostAtMiles(input, miles)
   const rental = rentalCostAtMiles(input, miles)
-  const delta = roundCents(own.total - rental.total)
-  let winner: Result['winner'] = 'tie'
-  if (delta > 0.5) winner = 'rental'
-  else if (delta < -0.5) winner = 'own'
-
+  const allInPick = pickWinner(own.total, rental.total)
+  const cashOwn = ownCashAtMiles(input, miles)
+  const cashPick = pickWinner(cashOwn, rental.total)
   const be = breakEvenMiles(input)
 
   return {
     own,
     rental,
-    winner,
-    savings: Math.abs(delta),
+    winner: allInPick.winner,
+    savings: allInPick.savings,
+    cash: {
+      own: cashOwn,
+      rental: rental.total,
+      winner: cashPick.winner,
+      savings: cashPick.savings,
+    },
+    allIn: {
+      own: own.total,
+      rental: rental.total,
+      winner: allInPick.winner,
+      savings: allInPick.savings,
+    },
+    disagree: cashPick.winner !== allInPick.winner && cashPick.winner !== 'tie' && allInPick.winner !== 'tie',
     breakEvenMiles: be.miles,
     breakEvenNote: be.note,
   }

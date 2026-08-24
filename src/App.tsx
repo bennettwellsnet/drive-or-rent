@@ -3,6 +3,8 @@ import {
   compare,
   centsLabel,
   DEFAULT_INPUTS,
+  depreciationCentsFromValue,
+  effectiveDepreciationCents,
   IRS_FULL_H2_2026,
   IRS_VARIABLE_H2_2026,
   money,
@@ -11,10 +13,14 @@ import {
   rentalCostAtMiles,
   sampleSeries,
   STORAGE_KEY,
+  TYPICAL_AIRPORT_FEE,
+  TYPICAL_AIRPORT_TAX_PCT,
+  TYPICAL_CDW_PER_DAY,
   type Inputs,
   type Line,
   type OwnMethod,
   type Result,
+  type Winner,
 } from './data/calc'
 import {
   applyOwnPreset,
@@ -309,6 +315,11 @@ export default function App() {
 
   const result = useMemo(() => compare(input), [input])
   const itemized = input.ownMethod === 'itemized'
+  const derivedDepCents = depreciationCentsFromValue(
+    input.vehicleValue,
+    input.remainingMiles,
+  )
+  const allInDepCents = effectiveDepreciationCents(input)
 
   const mileMarks = [500, 1000, 1500, 2000, 3000]
   const table = mileMarks.map((m) => ({
@@ -317,12 +328,21 @@ export default function App() {
     rental: rentalCostAtMiles(input, m),
   }))
 
-  const winnerCopy =
-    result.winner === 'tie'
-      ? 'It’s a wash — within a dollar either way.'
-      : result.winner === 'own'
-        ? `Drive your car. You save ${money(result.savings)} versus renting.`
-        : `Rent. You save ${money(result.savings)} and spare your car ${Math.round(input.miles).toLocaleString()} miles.`
+  function sliceTitle(winner: Winner, savings: number): string {
+    if (winner === 'tie') return 'A wash'
+    if (winner === 'own') return `Drive — save ${money(savings)}`
+    return `Rent — save ${money(savings)}`
+  }
+
+  const synthesis = result.disagree
+    ? input.ownMethod === 'irs-full'
+      ? 'Cash at the pump says drive. The IRS full rate says rent — that rate includes insurance and other costs you pay either way.'
+      : 'If you only count cash at the pump, drive. If extra miles on the odometer matter, rent.'
+    : result.cash.winner === 'own' && result.allIn.winner === 'own'
+      ? 'Drive your car. Cash and all-in both say so.'
+      : result.cash.winner === 'rental' && result.allIn.winner === 'rental'
+        ? `Rent. Cash and all-in both say so, and you spare ${Math.round(input.miles).toLocaleString()} miles.`
+        : result.breakEvenNote
 
   return (
     <div className="mx-auto min-h-screen max-w-6xl px-4 py-6 sm:px-6 sm:py-10">
@@ -413,38 +433,62 @@ export default function App() {
 
       <div
         className={`mb-6 rounded-2xl border px-4 py-4 sm:px-6 ${
-          result.winner === 'rental'
-            ? 'border-amber-400/30 bg-amber-400/10'
-            : result.winner === 'own'
-              ? 'border-sky-400/30 bg-sky-400/10'
-              : 'border-white/10 bg-white/5'
+          result.disagree
+            ? 'border-white/20 bg-white/5'
+            : result.allIn.winner === 'rental'
+              ? 'border-amber-400/30 bg-amber-400/10'
+              : result.allIn.winner === 'own'
+                ? 'border-sky-400/30 bg-sky-400/10'
+                : 'border-white/10 bg-white/5'
         }`}
       >
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">
-              Verdict
+        <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">
+          Two verdicts
+        </p>
+        <p className="font-display mt-1 text-2xl font-semibold text-white sm:text-3xl">
+          {result.disagree
+            ? `Cash says ${result.cash.winner === 'own' ? 'drive' : 'rent'}. Counting resale, ${result.allIn.winner === 'own' ? 'drive' : 'rent'}.`
+            : sliceTitle(result.allIn.winner, result.allIn.savings)}
+        </p>
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <div className="rounded-xl border border-white/10 bg-black/20 px-4 py-3">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              Cash this trip
             </p>
-            <p className="font-display mt-1 text-2xl font-semibold text-white sm:text-3xl">
-              {winnerCopy}
+            <p className="font-display mt-1 text-xl font-semibold text-white">
+              {sliceTitle(result.cash.winner, result.cash.savings)}
             </p>
-            <p className="mt-2 max-w-2xl text-sm text-slate-400">{result.breakEvenNote}</p>
+            <p className="mt-1 text-sm text-slate-400">
+              Fuel {money(result.cash.own)} vs rental {money(result.cash.rental)}
+            </p>
+            <p className="mt-1 text-[11px] text-slate-500">
+              Pump and the rental counter only. No wear, no resale.
+            </p>
           </div>
-          <div className="flex gap-6">
-            <div>
-              <p className="text-[11px] uppercase tracking-wider text-sky-300">Your car</p>
-              <p className="font-display text-3xl font-semibold tabular-nums text-white">
-                {centsLabel(result.own.centsPerMile)}
-              </p>
-            </div>
-            <div>
-              <p className="text-[11px] uppercase tracking-wider text-amber-300">Rental</p>
-              <p className="font-display text-3xl font-semibold tabular-nums text-white">
-                {centsLabel(result.rental.centsPerMile)}
-              </p>
-            </div>
+          <div className="rounded-xl border border-white/10 bg-black/20 px-4 py-3">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              All-in ¢/mi
+            </p>
+            <p className="font-display mt-1 text-xl font-semibold text-white">
+              {sliceTitle(result.allIn.winner, result.allIn.savings)}
+            </p>
+            <p className="mt-1 text-sm text-slate-400">
+              {centsLabel(result.own.centsPerMile)} vs {centsLabel(result.rental.centsPerMile)}
+              {result.allIn.winner === 'rental'
+                ? ` · spare ${Math.round(input.miles).toLocaleString()} mi`
+                : ''}
+            </p>
+            <p className="mt-1 text-[11px] text-slate-500">
+              {input.ownMethod === 'irs-full'
+                ? 'IRS 76¢ business rate vs the full rental bill.'
+                : input.ownMethod === 'irs-variable'
+                  ? 'IRS 23.5¢ variable rate vs the full rental bill.'
+                  : 'Fuel, maintenance, and lost resale vs the full rental bill.'}
+            </p>
           </div>
         </div>
+        <p className="mt-3 text-sm text-slate-400">{synthesis}</p>
+        <p className="mt-1 text-[11px] text-slate-500">{result.breakEvenNote}</p>
       </div>
 
       <div className="mb-6 rounded-2xl border border-white/10 bg-black/25 p-4 sm:p-5">
@@ -542,21 +586,86 @@ export default function App() {
                   hint="AAA 2025 average is about 11¢."
                 />
                 <NumField
-                  label="Mileage depreciation"
-                  value={input.depreciationCents}
-                  onChange={(n) => set('depreciationCents', n)}
-                  suffix="¢/mi"
-                  step={1}
-                  hint="Resale lost from extra miles, not calendar aging."
-                />
-                <NumField
                   label="Other"
                   value={input.otherCents}
                   onChange={(n) => set('otherCents', n)}
                   suffix="¢/mi"
                   step={1}
                 />
+                <NumField
+                  label="What it's worth now"
+                  value={input.vehicleValue}
+                  onChange={(n) => {
+                    setInput((prev) => ({
+                      ...prev,
+                      vehicleValue: n,
+                      depreciationOverride: false,
+                    }))
+                  }}
+                  suffix="$"
+                  step={500}
+                  hint="Private-party value today, not what you paid."
+                />
+                <NumField
+                  label="Miles left before you'd sell"
+                  value={input.remainingMiles}
+                  onChange={(n) => {
+                    setInput((prev) => ({
+                      ...prev,
+                      remainingMiles: n,
+                      depreciationOverride: false,
+                    }))
+                  }}
+                  suffix="mi"
+                  step={5000}
+                  hint="How many miles you still expect to put on it."
+                />
               </div>
+              <p className="text-sm text-slate-300">
+                Resale lost:{' '}
+                <span className="font-mono tabular-nums text-sky-200">
+                  {centsLabel(input.depreciationOverride ? input.depreciationCents : derivedDepCents)}
+                </span>
+                <span className="text-slate-500">
+                  {input.depreciationOverride
+                    ? ' / mi (manual)'
+                    : ` / mi = ${money(input.vehicleValue)} ÷ ${Math.max(0, input.remainingMiles).toLocaleString()} mi`}
+                </span>
+              </p>
+              {input.depreciationOverride ? (
+                <div className="grid grid-cols-2 gap-3">
+                  <NumField
+                    label="Mileage depreciation"
+                    value={input.depreciationCents}
+                    onChange={(n) => set('depreciationCents', n)}
+                    suffix="¢/mi"
+                    step={1}
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setInput((prev) => ({ ...prev, depreciationOverride: false }))
+                    }
+                    className="self-end rounded-lg border border-white/10 px-3 py-2 text-xs text-slate-300 hover:bg-white/10"
+                  >
+                    Use value ÷ miles
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setInput((prev) => ({
+                      ...prev,
+                      depreciationOverride: true,
+                      depreciationCents: derivedDepCents,
+                    }))
+                  }
+                  className="text-xs text-slate-400 underline decoration-slate-600 underline-offset-2 hover:text-slate-200"
+                >
+                  Enter ¢/mi instead
+                </button>
+              )}
               <label className="flex items-start gap-2 text-sm text-slate-300">
                 <input
                   type="checkbox"
@@ -565,10 +674,11 @@ export default function App() {
                   className="mt-1"
                 />
                 <span>
-                  Count mileage depreciation in the verdict.
+                  Include resale in the all-in verdict
+                  {input.countDepreciation ? ` (${centsLabel(allInDepCents)} / mi)` : ''}.
                   <span className="block text-[11px] text-slate-500">
-                    Turn this off to compare operating cost only (fuel + wear). Insurance and the
-                    car payment stay out either way.
+                    Cash this trip never includes it. Insurance and the car payment stay out
+                    either way.
                   </span>
                 </span>
               </label>
@@ -613,6 +723,23 @@ export default function App() {
           <p className="text-[11px] text-slate-500">
             {RENTAL_PRESETS.find((p) => p.id === rentPreset)?.blurb} · replace with your quote.
           </p>
+
+          <label className="flex items-start gap-3 rounded-xl border border-amber-400/25 bg-amber-400/10 px-3 py-3 text-sm text-slate-200">
+            <input
+              type="checkbox"
+              checked={input.typicalAddons}
+              onChange={(e) => set('typicalAddons', e.target.checked)}
+              className="mt-1"
+            />
+            <span>
+              Add typical airport CDW + fees
+              <span className="mt-0.5 block text-[11px] font-normal text-slate-400">
+                Fills empty quote fields with ${TYPICAL_CDW_PER_DAY}/day CDW,{' '}
+                {money(TYPICAL_AIRPORT_FEE)} airport fee, and {TYPICAL_AIRPORT_TAX_PCT}% tax.
+                Amounts you already typed are left alone.
+              </span>
+            </span>
+          </label>
 
           <div className="grid grid-cols-2 gap-3">
             <NumField
@@ -776,9 +903,9 @@ export default function App() {
         <p>
           Estimates only. IRS figures are the H2 2026 standard mileage rates (business 76.0¢,
           medical/moving 23.5¢). Maintenance defaults follow AAA Your Driving Costs 2025. Fuel
-          and electricity prices are yours to set. Depreciation is a ¢/mi guess at lost resale
-          from extra odometer — it is not AAA’s full annual depreciation, which also includes
-          the car getting older while it sits.
+          and electricity prices are yours to set. Mileage depreciation is value now ÷ miles
+          left — resale from extra odometer, not the car getting older while it sits. Typical
+          airport add-ons are a $25/day CDW, $35 location fee, and 22% tax.
         </p>
         <p>
           Not counted: your time, hotel vs flying, child seats, cargo, breakdown risk away from

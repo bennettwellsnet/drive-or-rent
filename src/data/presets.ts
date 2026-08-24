@@ -8,7 +8,8 @@ export interface OwnPreset {
   mpg: number
   kwhPer100: number
   maintenanceCents: number
-  depreciationCents: number
+  vehicleValue: number
+  remainingMiles: number
 }
 
 export interface RentalPreset {
@@ -37,7 +38,8 @@ export const OWN_PRESETS: OwnPreset[] = [
     mpg: 33,
     kwhPer100: 28,
     maintenanceCents: 10,
-    depreciationCents: 10,
+    vehicleValue: 12000,
+    remainingMiles: 120000,
   },
   {
     id: 'c-suv',
@@ -47,7 +49,8 @@ export const OWN_PRESETS: OwnPreset[] = [
     mpg: 28,
     kwhPer100: 28,
     maintenanceCents: 12,
-    depreciationCents: 14,
+    vehicleValue: 18200,
+    remainingMiles: 130000,
   },
   {
     id: 'm-suv',
@@ -57,7 +60,8 @@ export const OWN_PRESETS: OwnPreset[] = [
     mpg: 22,
     kwhPer100: 28,
     maintenanceCents: 12,
-    depreciationCents: 18,
+    vehicleValue: 27000,
+    remainingMiles: 150000,
   },
   {
     id: 'pickup',
@@ -67,7 +71,8 @@ export const OWN_PRESETS: OwnPreset[] = [
     mpg: 18,
     kwhPer100: 28,
     maintenanceCents: 11,
-    depreciationCents: 22,
+    vehicleValue: 35200,
+    remainingMiles: 160000,
   },
   {
     id: 'hybrid',
@@ -77,7 +82,8 @@ export const OWN_PRESETS: OwnPreset[] = [
     mpg: 48,
     kwhPer100: 28,
     maintenanceCents: 10,
-    depreciationCents: 12,
+    vehicleValue: 18000,
+    remainingMiles: 150000,
   },
   {
     id: 'ev',
@@ -87,7 +93,8 @@ export const OWN_PRESETS: OwnPreset[] = [
     mpg: 28,
     kwhPer100: 28,
     maintenanceCents: 7,
-    depreciationCents: 20,
+    vehicleValue: 30000,
+    remainingMiles: 150000,
   },
 ]
 
@@ -161,7 +168,10 @@ export function applyOwnPreset(input: Inputs, preset: OwnPreset): Inputs {
     ownMpg: preset.mpg,
     ownKwhPer100: preset.kwhPer100,
     maintenanceCents: preset.maintenanceCents,
-    depreciationCents: preset.depreciationCents,
+    vehicleValue: preset.vehicleValue,
+    remainingMiles: preset.remainingMiles,
+    depreciationOverride: false,
+    depreciationCents: (preset.vehicleValue / preset.remainingMiles) * 100,
   }
 }
 
