@@ -328,13 +328,18 @@ export default function App() {
     rental: rentalCostAtMiles(input, m),
   }))
 
+  const noMiles = !(input.miles > 0)
+
   function sliceTitle(winner: Winner, savings: number): string {
+    if (noMiles) return 'Enter trip miles'
     if (winner === 'tie') return 'A wash'
     if (winner === 'own') return `Drive — save ${money(savings)}`
     return `Rent — save ${money(savings)}`
   }
 
-  const synthesis = result.disagree
+  const synthesis = noMiles
+    ? 'Enter your round-trip miles to compare driving with renting.'
+    : result.disagree
     ? input.ownMethod === 'irs-full'
       ? 'Cash at the pump says drive. The IRS full rate says rent — that rate includes insurance and other costs you pay either way.'
       : 'If you only count cash at the pump, drive. If extra miles on the odometer matter, rent.'
@@ -382,7 +387,7 @@ export default function App() {
             <NumField
               label="Trip length"
               value={input.days}
-              onChange={(n) => set('days', Math.max(0, Math.round(n)))}
+              onChange={(n) => set('days', Math.max(1, Math.round(n)))}
               suffix="days"
               step={1}
               hint="Calendar days the rental is out."
@@ -473,8 +478,10 @@ export default function App() {
               {sliceTitle(result.allIn.winner, result.allIn.savings)}
             </p>
             <p className="mt-1 text-sm text-slate-400">
-              {centsLabel(result.own.centsPerMile)} vs {centsLabel(result.rental.centsPerMile)}
-              {result.allIn.winner === 'rental'
+              {noMiles
+                ? '— vs —'
+                : `${centsLabel(result.own.centsPerMile)} vs ${centsLabel(result.rental.centsPerMile)}`}
+              {!noMiles && result.allIn.winner === 'rental'
                 ? ` · spare ${Math.round(input.miles).toLocaleString()} mi`
                 : ''}
             </p>
@@ -488,7 +495,9 @@ export default function App() {
           </div>
         </div>
         <p className="mt-3 text-sm text-slate-400">{synthesis}</p>
-        <p className="mt-1 text-[11px] text-slate-500">{result.breakEvenNote}</p>
+        {!noMiles && synthesis !== result.breakEvenNote && (
+          <p className="mt-1 text-[11px] text-slate-500">{result.breakEvenNote}</p>
+        )}
       </div>
 
       <div className="mb-6 rounded-2xl border border-white/10 bg-black/25 p-4 sm:p-5">
