@@ -225,6 +225,11 @@ function pickWinner(own: number, rental: number): { winner: Winner; savings: num
   return { winner: 'tie', savings: Math.abs(delta) }
 }
 
+/** Rental days billed: a rental is always charged at least one day. */
+export function billableDays(days: number): number {
+  return Math.max(1, Math.round(clampNonNeg(days)))
+}
+
 export function rentalTimeCharge(
   daily: number,
   weekly: number,
@@ -376,7 +381,7 @@ export function ownCostAtMiles(input: Inputs, miles: number): SideResult {
 
 export function rentalCostAtMiles(input: Inputs, miles: number): SideResult {
   const m = clampNonNeg(miles)
-  const days = Math.max(0, Math.round(clampNonNeg(input.days)))
+  const days = billableDays(input.days)
   const charges = resolveRentalCharges(input)
   const time = rentalTimeCharge(input.rentalDaily, input.rentalWeekly, days)
   const tax = roundCents(time.amount * (charges.taxPct / 100))
@@ -465,7 +470,7 @@ export function rentalCostAtMiles(input: Inputs, miles: number): SideResult {
 }
 
 function rentalFixedDollars(input: Inputs): number {
-  const days = Math.max(0, Math.round(clampNonNeg(input.days)))
+  const days = billableDays(input.days)
   const charges = resolveRentalCharges(input)
   const time = rentalTimeCharge(input.rentalDaily, input.rentalWeekly, days)
   const tax = time.amount * (charges.taxPct / 100)
